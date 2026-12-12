@@ -1,0 +1,44 @@
+# config	module	mode	minutes	expect
+# Small models, run to the end.
+MC_stale_mirror.cfg	StaleTake.tla	full	30	pass
+MC_stale_mirror_big.cfg	StaleTake.tla	full	60	pass
+MC_stale_raidz.cfg	StaleTake.tla	full	30	pass
+MC_stale_raidz2.cfg	StaleTake.tla	full	60	pass
+MC_stale_mirror_join.cfg	StaleTake.tla	full	30	NoLostWrite
+MC_stale_mirror_loose.cfg	StaleTake.tla	full	30	NoLostWrite
+MC_stale_mirror_txg.cfg	StaleTake.tla	full	30	NoLostWrite
+MC_stale_raidz_txg.cfg	StaleTake.tla	full	30	NoLostWrite
+MC_setchange_disjoint.cfg	SetChange.tla	full	30	pass
+MC_setchange_overlap.cfg	SetChange.tla	full	30	pass
+MC_setchange_shrink.cfg	SetChange.tla	full	30	pass
+MC_setchange_readerfirst.cfg	SetChange.tla	full	30	NeverAliveAndSilent
+MC_setchange_looseswitch.cfg	SetChange.tla	full	30	NeverAliveAndSilent
+MC_livew_mirror.cfg	LiveW.tla	full	30	pass
+MC_livew_mirror_norejoin.cfg	LiveW.tla	full	30	pass
+MC_livew_maint.cfg	LiveW.tla	full	30	pass
+MC_livew_mirror3.cfg	LiveW.tla	full	120	pass
+MC_livew_raidz.cfg	LiveW.tla	full	120	pass
+MC_livew_wide.cfg	LiveW.tla	full	120	pass
+MC_livew_rejoin.cfg	LiveW.tla	full	30	NoLostWrite
+MC_livew_current.cfg	LiveW.tla	full	30	NoTwoServing
+MC_livew_any.cfg	LiveW.tla	full	30	NoTwoServing
+MC_livew_loose.cfg	LiveW.tla	full	30	NoTwoServing
+# The main model: time-boxed quick checks (protocol section 20).
+MC_shared_base.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_base.cfg	SharedDisk.tla	sim	10	pass
+MC_shared_pools.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_pools.cfg	SharedDisk.tla	sim	10	pass
+MC_shared_deaddrive.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_deaddrive.cfg	SharedDisk.tla	sim	10	pass
+MC_shared_mixed.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_mixed.cfg	SharedDisk.tla	sim	10	pass
+MC_shared_persist.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_persist.cfg	SharedDisk.tla	sim	10	pass
+MC_shared_claims.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_claims.cfg	SharedDisk.tla	sim	10	pass
+MC_shared_drivedies.cfg	SharedDisk.tla	bfs	10	pass
+MC_shared_drivedies.cfg	SharedDisk.tla	sim	10	pass
+# Mutants of the main model, and section 21's accepted window: must fail.
+MC_shared_keepstraykeys.cfg	SharedDisk.tla	full	30	NoDualWriter
+MC_shared_guestany.cfg	SharedDisk.tla	full	30	NoDualWriter
+MC_shared_window.cfg	SharedDisk.tla	full	30	NoDualWriter

@@ -1,0 +1,51 @@
+name: models
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+  TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: |
+          matrix=$(grep -v '^#' ci/checks.tsv | grep -v '^$' | jq -R -s -c '
+            split("\n") | map(select(length > 0) | split("\t")
+              | {cfg: .[0], module: .[1], mode: .[2], minutes: .[3], expect: .[4]})
+            | {include: .}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.cfg }} (${{ matrix.mode }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch TLC
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tla2tools.jar" "$TLA2TOOLS_URL"
+          echo "$TLA2TOOLS_SHA256  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+      - name: Check
+        env:
+          TLA2TOOLS: ${{ runner.temp }}/tla2tools.jar
+        run: bash ci/run-check.sh "${{ matrix.cfg }}" "${{ matrix.module }}" "${{ matrix.mode }}" "${{ matrix.minutes }}" "${{ matrix.expect }}"
