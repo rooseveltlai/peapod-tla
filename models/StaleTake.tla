@@ -1,6 +1,6 @@
 ---------------------------- MODULE StaleTake ----------------------------
 (***************************************************************************)
-(* The taker's reach guard (shared-storage 11.2, step 3a; the user's       *)
+(* The taker's reach guard (shared-storage 11.2, step 2a; the user's       *)
 (* decision of 2026-12-11, review of 2026-12-11, J3).                      *)
 (*                                                                         *)
 (* One vdev of N members that ZFS runs with N - F of them. B serves it:    *)
