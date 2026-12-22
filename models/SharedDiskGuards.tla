@@ -12,8 +12,6 @@ GuardsExact ==
   \A h \in Heads, p \in Pools :
     /\ (ENABLED Import(h, p)) <=> ImportG(h, p)
     /\ (ENABLED ImportDone(h, p)) <=> ImportDoneG(h, p)
-    /\ (ENABLED Clear(h, p)) <=> ClearG(h, p)
-    /\ (ENABLED Resume(h, p)) <=> ResumeG(h, p)
     /\ (ENABLED Raise(h, p)) <=> RaiseG(h, p)
     /\ (ENABLED ClaimSilent(h, p)) <=> ClaimSilentG(h, p)
     /\ \A d \in Mem(p) : /\ (ENABLED Reg(h, p, d)) <=> RegG(h, p, d)

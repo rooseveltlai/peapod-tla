@@ -56,7 +56,7 @@ ConstInit ==
   /\ NoLiveness = FALSE /\ PendBlind = FALSE /\ NoAddrWait = FALSE
   /\ NoDriveWait = FALSE /\ PeerFirst = FALSE /\ GuestAny = FALSE
   /\ ClearLoose = FALSE /\ KeepStrayKeys = FALSE /\ TakeBack = FALSE
-  /\ OwnPreempts = FALSE /\ StaleOwn = FALSE /\ NoQuiet = FALSE
+  /\ OwnPreempts = FALSE /\ OwnList = FALSE /\ StaleOwn = FALSE /\ NoQuiet = FALSE
   /\ LapseGoesOn = FALSE /\ PartialPass = FALSE /\ MissingNoWait = FALSE /\ LateMissNoWait = FALSE /\ AcceptedWindow = FALSE
 
 (* Every variable in its type; TypeOK leaves out the plain flags.        *)
