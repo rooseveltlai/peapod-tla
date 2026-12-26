@@ -1484,7 +1484,13 @@ ImportDone(h, p) ==
      (* The open decides which members it ran without (11.2): a member it *)
      (* wrote is no longer one it imported without, so a peer key there  *)
      (* stops it (9.3) and the address rests on it (review 25, AA18).    *)
-     /\ miss' = [miss EXCEPT ![h] = @ \ e.w]
+     (* Except one it wrote only as a registrant under the peer's         *)
+     (* reservation, never preempted (2026-12-26, MC_shared_claims: since *)
+     (* a take needs enough drives, not every one, a path back before the *)
+     (* open let it write such a member, and the peer's old key stayed    *)
+     (* there for good): it stays one the take went without, so an old    *)
+     (* key there is preempted (9.2) and a newer one still stops it.      *)
+     /\ miss' = [miss EXCEPT ![h] = @ \ {d \in e.w : resv[d] # Peer(h)}]
   (* The address rests on reads made after the open (review 27, AC10: a  *)
   (* shelf reset between a pending read-back and the open left the reads *)
   (* standing).                                                           *)
