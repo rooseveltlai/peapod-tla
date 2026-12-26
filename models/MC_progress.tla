@@ -56,8 +56,8 @@ ReadsDone == \A h \in Heads, d \in Drives : ~ENABLED ReadBack(h, d)
 (* The settle runs' bookkeeping (ev, tcount, stage2, calm) stays put:     *)
 (* progress runs have no scenario.                                       *)
 Fixed == UNCHANGED <<ev, tcount, stage2, calm>>
-T == Tick /\ ReadsDone /\ LostNext /\ EndNext(TRUE) /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(TRUE) /\ Fixed
-A(x) == x /\ LostNext /\ EndNext(FALSE) /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(FALSE) /\ Fixed
+T == Tick /\ ReadsDone /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(TRUE) /\ Fixed
+A(x) == x /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(FALSE) /\ Fixed
 (* A step that only voids read-backs (a preempt of a member this takeover *)
 (* already took and holds alone) changes nothing on the drives; repeated, *)
 (* it would keep a period from ending for ever (review of 2026-12-11, J6).*)
@@ -74,7 +74,7 @@ Idle == /\ UNCHANGED Others /\ \A h \in Heads : rb'[h] \subseteq rb[h]
 (* the watchdog's reset, a step of Act (C2, C4, 2026-12-21).             *)
 (* An agent process restarted over a steady hold (10.5) is not a fair     *)
 (* step: a dead agent may stay dead, and its watchdog resets the host.      *)
-R == \E h \in Heads : AgentRestart(h) /\ LostNext /\ EndNext(FALSE) /\ DispNext /\ SilNext /\ Fixed
+R == \E h \in Heads : AgentRestart(h) /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ Fixed
 PNext == T \/ (A(Act) /\ ~Idle) \/ R
 (* Fairness is on the same steps PNext admits: a step PNext excludes as   *)
 (* idle is never required (review 5, L13).                                *)

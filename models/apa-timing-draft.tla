@@ -141,8 +141,8 @@ TimingActH ==
 TimingInitH == InitH /\ TimingInit
 TimingNextH ==
   /\ CgenNext /\ LastRelNext /\ LostNext
-  /\ \/ Tick /\ EndNext(TRUE) /\ TimingTickNext
-     \/ TimingActH /\ EndNext(FALSE)
+  /\ \/ Tick /\ EndNext /\ TimingTickNext
+     \/ TimingActH /\ EndNext
 TimingSpecH == TimingInitH /\ [][TimingNextH]_<<vars, cgen, lastRel, timingPass>>
 
 (* LOCAL FACT A: a successful disk credit covers the entire held set.

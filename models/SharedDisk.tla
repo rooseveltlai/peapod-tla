@@ -81,7 +81,7 @@
 (*                                                                         *)
 (* Faults, bounded by MaxFaults: crash, agent hang, network cut, a head's *)
 (* path cut (to any set of drives), enclosure power loss (reservations    *)
-(* kept, or lost on drives outside Persist: 8.6), and an import by        *)
+(* kept, or lost on every drive: 8.6), and an import by                   *)
 (* TrueNAS itself on a head (a person's Import, or a boot import), which  *)
 (* succeeds only if every member takes that head's writes.                 *)
 (*                                                                         *)
@@ -102,11 +102,10 @@
 (*   NoLiveness:       a serving head keeps serving when not alive, and   *)
 (*                     its watchdog does not stop it (10.5);              *)
 (*   PendBlind:        the watchdog ignores a queued import job (10.5);   *)
-(*   NoAddrWait:       a takeover raises the address, and touches the     *)
-(*                     drives, without waiting for the old head's          *)
-(*                     deadline (11.2, 11.3);                              *)
-(*   NoDriveWait:      a takeover touches drives that may forget their     *)
-(*                     reservations before the old head's deadline (11.2); *)
+(*   NoAddrWait:       retired 2026-12-23 (review 34, AJ5): since Y1 it    *)
+(*                     disabled the same tests as NoDriveWait;            *)
+(*   NoDriveWait:      a takeover touches the drives before the old head's *)
+(*                     deadline (11.2, step 2);                            *)
 (*   PeerFirst:        retired 2026-12-22 with the release (S1);          *)
 (*   GuestAny:         a head writes as a guest while it has a copy or a  *)
 (*                     job of that pool (13.2);                            *)
@@ -121,17 +120,12 @@
 (*                     list it holds, its own included (10.7);             *)
 (*   StaleOwn:         it serves its own pool without the peer's fresh     *)
 (*                     report that the peer does not hold it (15.2);       *)
-(*   LapseGoesOn:      a takeover that has preempted a member goes on      *)
-(*                     after its head stopped being alive (11.2);          *)
 (*   PartialPass:      a read-back made before the head's later register   *)
 (*                     or preempt on another member still counts (11.2);   *)
-(*   MissingNoWait:    a takeover by silence of a pool with a member it    *)
-(*                     cannot reach goes on without waiting for the old    *)
-(*                     head's deadline (11.2, step 2);                     *)
-(*   LateMissNoWait:   the wait is owed only where the take started: a     *)
-(*                     member lost after its first preempt does not make   *)
-(*                     the import wait (11.2, step 6; review of 2026-12-09, *)
-(*                     G1).                                                 *)
+(* Retired on 2026-12-22 (design pass 4, Y1): Persist, LapseGoesOn,       *)
+(* MissingNoWait and LateMissNoWait, with the guards they tested: every   *)
+(* takeover by silence waits for the old head's deadline before it        *)
+(* touches a drive, and the old head has been reset by then.              *)
 (* Not a mutant: AcceptedWindow (2026-12-11, review H4) lets a run enter   *)
 (* the window section 21 accepts for a person's Import, in either order;  *)
 (* every safety configuration leaves it FALSE, and MC_shared_window shows *)
@@ -158,9 +152,6 @@ CONSTANTS
   \* FALSE: p1 on A; TRUE: also p2 on B
   \* @type: Bool;
   TwoPools,
-  \* drives that keep reservations through a power loss (8.6)
-  \* @type: Set(Str);
-  Persist,
   \* @type: Int;
   MaxGen,
   \* @type: Int;
@@ -182,7 +173,6 @@ CONSTANTS
   \* @type: Bool;
   PendBlind,
   \* @type: Bool;
-  NoAddrWait,
   \* @type: Bool;
   NoDriveWait,
   \* @type: Bool;
@@ -207,8 +197,6 @@ CONSTANTS
   \* @type: Bool;
   NoQuiet,
   \* @type: Bool;
-  LapseGoesOn,
-  \* @type: Bool;
   PartialPass,
   \* a drive may die: unreachable to both heads, one fault (2026-12-09)
   \* @type: Bool;
@@ -216,10 +204,6 @@ CONSTANTS
   \* drives dead from the start, counted as no fault (2026-12-09)
   \* @type: Set(Str);
   StartDead,
-  \* @type: Bool;
-  MissingNoWait,
-  \* @type: Bool;
-  LateMissNoWait,
   \* @type: Bool;
   AcceptedWindow,
   \* the kinds of fault a run may use (2026-12-09), a subset of AllFaultKinds: at MaxFaults = 1 a run per kind covers, together, exactly what one run with them all covers (section 20)
@@ -337,7 +321,7 @@ VARIABLES
   \* "own": serving its own pool after a merge; preempts the peer's key only on its fresh report (9.5)
   \* @type: Str -> (Str -> Str);
   tk,
-  \* [Heads -> [Pools -> BOOLEAN]]: the address must wait (11.3)
+  \* [Heads -> [Pools -> BOOLEAN]]: the take runs with the wait judged before its first drive change (11.2): set at a claim by silence, and on a move that stalled or lost a member (12.1)
   \* @type: Str -> (Str -> Bool);
   tkWait,
   \* [Heads -> BOOLEAN]: has merged with its peer since it started
@@ -381,7 +365,7 @@ VARIABLES
   \* [Heads -> SUBSET Pools]: history only: a member h took in this takeover was lost since
   \* @type: Str -> Set(Str);
   lost,
-  \* [Heads -> SUBSET Pools]: a takeover that is over and only abandons: by silence, it saw a sign of life before its first preempt; or its head stopped being alive after one (11.2)
+  \* [Heads -> SUBSET Pools]: a takeover that is over and only abandons: by silence, it saw a sign of life before its first preempt (11.2); after one a sign changes nothing
   \* @type: Str -> Set(Str);
   ended,
   \* [Heads -> SUBSET Pools]: the pools h's latest pass this tick covered (10.4, 10.7)
@@ -428,7 +412,7 @@ VARIABLES
   \* [Heads -> SUBSET Pools]: the pools this period's rounds or network exchange earned for h (10.4; review 7, N2)
   \* @type: Str -> Set(Str);
   ep,
-  \* [Heads -> SUBSET Pools]: a duty to dispose, kept on h's boot disk: an attempt that lost its reason while a job was queued or a copy open; history, set by DispNext (review 10, Q6)
+  \* [Heads -> SUBSET Pools]: a duty to dispose, kept in memory (a restart over it resets the head): an attempt that lost its reason while a job was queued or a copy open; history, set by DispNext (review 10, Q6)
   \* @type: Str -> Set(Str);
   disp,
   \* [Heads -> SUBSET Pools]: h holds p by a takeover by silence (read by AbandonWhy since review 29, AE7, else history for the witnesses), from its claim until it next goes idle without an address (review 10, Q12)
@@ -555,6 +539,11 @@ Alive(h) == aliveAgo[h] < L /\ ~fresh[h]
 (* h reaches more than half the shelf, as the sweeps need (10.8).       *)
 MajReach(h) == ~Broadcast \/ NoFreshMajority
                \/ 2 * Cardinality({d \in Drives : ReachD(h, d)}) > Cardinality(Drives)
+(* h reaches at least half the shelf, rounded up, so it can publish a   *)
+(* claim (10.8): the test of the routes that rest on a fresh answer over *)
+(* a network, which make no sweep (review 35, AK1, AK2).                 *)
+PubReach(h) == ~Broadcast \/ NoFreshMajority
+               \/ 2 * Cardinality({d \in Drives : ReachD(h, d)}) >= Cardinality(Drives)
 (* The answer names the entry the peer holds (its generation, author and *)
 (* owner; the model compares the whole entry); a step goes on only where  *)
 (* it matches its own, else it merges first (9.5, 15.2; review 18, D6: an *)
@@ -565,9 +554,9 @@ MajReach(h) == ~Broadcast \/ NoFreshMajority
 (* in contact, and the peer's fresh report says it does not hold the pool; *)
 (* checked at every step. A suspended copy is a hold until its head's     *)
 (* reboot (C2, 2026-12-21).                                                *)
-(* The answer is journaled before it is sent (15.2): a peer whose boot    *)
-(* disk cannot be written gives none (review 26, AB1).                     *)
-OwnOK(h, p) == StaleOwn \/ (net /\ Agent(Peer(h)) /\ BootOK(Peer(h)) /\ p \notin imported[Peer(h)]
+(* The answer is kept in memory (15.2; design pass 4, Y4): a peer whose  *)
+(* boot disk cannot be written answers as usual.                          *)
+OwnOK(h, p) == StaleOwn \/ (net /\ Agent(Peer(h)) /\ p \notin imported[Peer(h)]
                                  /\ p \notin pend[Peer(h)] /\ p \notin addr[Peer(h)]
                                  /\ rec[Peer(h)][p] = rec[h][p])
 
@@ -621,10 +610,17 @@ NW(h, p) == LET Wr == {d \in Mem(p) : CanWrite(h, d)} IN
 OwnOpen(h, p) == p \in imported[h] \ susp[h] /\ \E d \in Mem(p) : CanWrite(h, d)
 Stale(h, p) == NW(h, p) # rw[h][p].w \/ (OwnOpen(h, p) /\ rw[h][p].a # h)
 Reported(h) == \A p \in WPools(h) : ~Stale(h, p)
-(* What a take of p by h must reach (11.2 step 2a): every drive of the    *)
+(* What a take of p by h must reach (11.2 step 2a): enough drives of the  *)
 (* newest list it holds, its own or received (the stale-data rule). Two   *)
 (* takers are kept apart by the silence they need (Covers), not by this.  *)
 Req(h, p) == rw[h][p].w
+(* Enough drives (the user's decisions, 2026-12-24): the drives of that   *)
+(* list that h reaches need only be enough for ZFS to import the pool, as *)
+(* one server would: on p1, a two-way mirror, one listed leg; on d3, a    *)
+(* single drive, that drive. The model has no data: the stale data this   *)
+(* accepts is StaleTake's (its loose rule).                              *)
+Viable(p, X) == X # {}
+Enough(h, p, R) == Viable(p, Req(h, p) \cap R)
 (* Alive on p: its round landed on a set drive of every list the peer    *)
 (* may hold as acknowledged (pubs) and of the one this round carries      *)
 (* (10.7). Since review 7 (the user's decisions of 2026-12-12) there are  *)
@@ -696,13 +692,12 @@ Fresh(r, p) == CountFailedReads \/ StaleSilence \/ (scanned[r] /\ p \in covered[
 (* pass. The latch of J2 (expd) is no longer needed: a taker covers p by  *)
 (* the drives of its list, which it holds after its preempts, not by the  *)
 (* old head's (review of 2026-12-11, K1, K3).                             *)
+(* Judged only before the first drive change (11.2 step 2; review 34,   *)
+(* AJ5): nothing after it waits again.                                    *)
 Expired(h, p) == seenAgo[h][p] >= Aw /\ Fresh(h, p)
-(* Or the peer answers on a network and reports holding no copy, job or  *)
-(* address of p (decision 27): the old copy is gone, so the wait is met   *)
-(* (11.2 steps 6 and 8; review 5, L3: a peer back and talking otherwise   *)
-(* kept the address down for ever).                                       *)
-ContactOK(h, p) == OwnOK(h, p) /\ p \notin addr[Peer(h)]
-Waited(h, p) == Expired(h, p) \/ ContactOK(h, p)
+(* A peer that answers before the first preempt is a sign of life: the  *)
+(* takeover ends (11.2), so the wait is met only by the deadline (review *)
+(* 34, AJ5: ContactOK, the peer's fresh report meeting the wait, went).  *)
 
 (* h was visible this tick: a heartbeat exchange on the networks with a  *)
 (* running peer, or a disk round that kept it alive by the drives        *)
@@ -801,7 +796,8 @@ Tick ==
        /\ (up[h] /\ addr[h] # {}) => aliveAgo[h] + 1 <= L + (IF hung[h] \/ fresh[h] THEN W ELSE S)
        /\ (up[h] /\ Holding(h)) => aliveAgo[h] + 1 <= L + W
   /\ seenAgo' = [h \in Heads |-> [p \in Pools |->
-                    IF Reads(h, p) THEN Min(seenAgo[h][p] + 1, SeenCap)
+                    IF Reads(h, p) \/ (Agent(h) /\ tk[h][p] = "imported")
+                    THEN Min(seenAgo[h][p] + 1, SeenCap)
                     ELSE IF Agent(h) THEN 0 ELSE seenAgo[h][p]]]
   /\ aliveAgo' = [h \in Heads |-> Min(aliveAgo[h] + 1, AliveCap)]
   /\ beat' = [h \in Heads |-> FALSE] /\ scanned' = [h \in Heads |-> FALSE]
@@ -964,7 +960,7 @@ Scan(r) ==
   (* scan also reached its required set, so a reason to give up comes    *)
   (* from what a scan observed, never from the raw path state.           *)
   /\ covered' = [covered EXCEPT ![r] = {p \in Pools : Covers(r, p)
-                     /\ (tk[r][p] # "claimed" \/ Req(r, p) \subseteq Reached(r, p))}]
+                     /\ (tk[r][p] # "claimed" \/ Enough(r, p, Reached(r, p)))}]
   /\ based' = [based EXCEPT ![r] = [d \in Drives |-> @[d] \/ ReachD(r, d)]]
   /\ bbase' = [bbase EXCEPT ![r] = [d \in Drives |-> @[d] \/ BlkR(r, d)]]
   /\ rset' = [rset EXCEPT ![r] = {d \in SetDrives : ReachD(r, d)}]
@@ -1109,14 +1105,14 @@ AbandonWhy(h, p) ==
   (* pool (a changed report installed, a drive of the route unread), or a *)
   (* member of the required set out of reach, ends a take by silence      *)
   (* (11.2 step 2a; review 11, R6). After the preempt a mere sign of life  *)
-  (* only restarts the wait (the clause above needs took empty).          *)
-  \/ /\ tk[h][p] = "claimed" /\ tkWait[h][p]
+  (* changes nothing (the clause above needs took empty; review 34, AJ5). *)
+  \/ /\ tk[h][p] = "claimed" /\ tkWait[h][p] /\ p \in bySil[h]   \* a take by silence only (review 35, AK6)
      /\ scanned[h] /\ p \notin covered[h]
   (* The same for a start of its own pool: before the open, a drive of the *)
   (* newest list it holds out of reach ends it (11.2 step 2a: the check   *)
   (* comes before every take; found by the settle runs, 2026-12-17).      *)
   \/ /\ tk[h][p] \in {"own", "moving"} /\ p \notin imported[h] \cup pend[h]
-     /\ ~(Req(h, p) \subseteq Reached(h, p))
+     /\ ~(Enough(h, p, Reached(h, p)))
   (* The same for a planned move's waiting claim, whose gate              *)
   (* is the same check (found by the settle runs, 2026-12-18: the taker's *)
   (* path lost after its claim left it claimed for ever, and the old       *)
@@ -1126,11 +1122,11 @@ AbandonWhy(h, p) ==
   (* pass, so its cover clause never fired, and it stayed claimed for ever *)
   (* beside a peer up, in contact and reaching every drive).              *)
   \/ /\ tk[h][p] = "claimed" /\ p \notin imported[h] \cup pend[h]
-     /\ ~(Req(h, p) \subseteq Reached(h, p))
+     /\ ~(Enough(h, p, Reached(h, p)))
   (* 12.1 (review 28, AD16; review 29, AE7): a move's take spent before   *)
   (* its import is queued (a member lost, a stall) is abandoned. Only a  *)
   (* take that began without waits (not bySil); after queueing it goes   *)
-  (* on with every wait.                                                   *)
+  (* on with no wait (review 34, AJ6).                                     *)
   \/ /\ tk[h][p] = "claimed" /\ p \notin imported[h] \cup pend[h]
      /\ tkWait[h][p] /\ p \notin bySil[h]
   (* 10.7 (review 30, AF11): an attempt that displaced the peer and holds *)
@@ -1142,15 +1138,10 @@ AbandonWhy(h, p) ==
   (* before its import is queued: each further step needs a boot write.    *)
   \/ /\ tk[h][p] \in {"moving", "claimed", "own"} /\ p \notin imported[h] \cup pend[h]
      /\ ~BootOK(h)
-  (* 11.2 steps 3 and 4 (review 25, AA5): a claimed take that reads a peer *)
-  (* key at its own generation or above on a member ends before its open:  *)
-  (* the peer took the pool after it (its record lags).                    *)
-  \/ /\ tk[h][p] = "claimed" /\ p \notin imported[h] \cup pend[h]
-     /\ \E d \in Mem(p) : ReachD(h, d) /\ resv[d] = Peer(h) /\ kg[d] >= rec[h][p].n
-  (* An unqueued attempt whose preflight fails ends: no more than half the *)
-  (* shelf reached (10.8), so it cannot go on (review 25, AA7).            *)
+  (* An unqueued attempt whose preflight fails ends: less than half the  *)
+  (* shelf reached, so it cannot publish its claim (10.8; review 35, AK1).*)
   \/ /\ tk[h][p] \in {"moving", "claimed", "own"} /\ p \notin imported[h] \cup pend[h]
-     /\ ~MajReach(h)
+     /\ ~PubReach(h)
 (* The duty to dispose (review 10, Q6): the reason, once seen with a job  *)
 (* or copy under way, is kept (disp) until the attempt is given up or the *)
 (* host restarts, so a reason that later goes away (contact returning)    *)
@@ -1209,11 +1200,14 @@ GuestOut(r) ==
   /\ UNCHANGED <<up, hung, net, path, encl, resv, kg, imported, pend, susp, addr, rec, blk,
                  tk, tkWait, met, seenAgo, aliveAgo, unseen, fcopy, faults, beat, scanned, quiet, shown, moved, covered, based, took, rb, miss, rset, bbase, expd, rw, pubs, bwd, rcv, ackw, pv, wsince, cut, ep>>
 (* The holder removes the peer's key registered beside its own: at the    *)
-(* window's end (the guest key), or any stray key (9.2, 8.8).             *)
+(* window's end (the guest key), or any stray key (9.2, 8.8). Once the    *)
+(* pool is imported, not only once its address is up (2026-12-25,         *)
+(* MC_set6_path): the address waits on a read-back that needs the key     *)
+(* gone, so a key left by a take that lost its paths held it forever.     *)
 Evict(h, d) ==
   /\ ~KeepStrayKeys /\ Agent(h) /\ ReachD(h, d)
   /\ resv[d] = h /\ Peer(h) \in regs[d]
-  /\ PoolOf(d) \in addr[h] \/ d \in guest[Peer(h)]
+  /\ PoolOf(d) \in imported[h] \cup addr[h] \/ d \in guest[Peer(h)]
   /\ regs' = [regs EXCEPT ![d] = {h}]
   (* The guest's mark stays until the guest itself reads its key gone     *)
   (* (GuestOut, Restart): it is the guest's own record (review of         *)
@@ -1257,21 +1251,22 @@ ClaimSilent(h, p) ==
   /\ rb' = [rb EXCEPT ![h] = @ \ Mem(p)]   \* and the step it was made for
 (* C1 (the user's decision, 2026-12-21): a pool the peer owns in both    *)
 (* records but holds none of (no copy, job, take or address) and cannot   *)
-(* take (it reaches no member, not every drive of its newest list, or not *)
-(* more than half the shelf) is taken by h on the peer's fresh word over  *)
-(* a network, with a claim at the next generation and no waits (9.5).     *)
+(* take (it reaches no member, or not enough drives of its newest list;   *)
+(* review 34, AJ8: not reaching half the shelf is no reason, 9.5) is    *)
+(* taken by h on the peer's fresh word over a network, with a claim at   *)
+(* the next generation and no waits (9.5).                                *)
 (* It replaced the hand-back (12.2) and the hand-off (12.4 item 7).      *)
 WordOK(h, p) ==
-  /\ net /\ Agent(Peer(h)) /\ BootOK(Peer(h))   \* its word journaled (15.2; review 26, AB1)
+  /\ net /\ Agent(Peer(h))
+  /\ BootOK(Peer(h))   \* an owner whose boot disk cannot be written: the pool waits (18.6; the user, 2026-12-23)
   /\ p \notin imported[Peer(h)] \cup pend[Peer(h)] \cup addr[Peer(h)]
   /\ tk[Peer(h)][p] = "idle"
   /\ rec[Peer(h)][p] = rec[h][p] /\ rec[h][p].owner = Peer(h)
-  /\ \/ Reached(Peer(h), p) = {} \/ ~(Req(Peer(h), p) \subseteq Reached(Peer(h), p))
-     \/ ~MajReach(Peer(h))
+  /\ \/ Reached(Peer(h), p) = {} \/ ~Enough(Peer(h), p, Reached(Peer(h), p))
 WordTake(h, p) ==
   /\ Agent(h) /\ BootOK(h) /\ ReachAny(h) /\ met[h] /\ GuestFree(h, p)
-  /\ WordOK(h, p) /\ MajFresh(h) /\ MajReach(h)
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p)
+  /\ WordOK(h, p) /\ PubReach(h)
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p))
   /\ tk[h][p] = "idle" /\ p \notin imported[h] /\ p \notin pend[h]
   /\ rec[h][p].n < MaxGen
   /\ rec' = [rec EXCEPT ![h][p] = [n |-> rec[h][p].n + 1, by |-> h,
@@ -1293,9 +1288,10 @@ ServeOwn(h, p) ==
   /\ rec[h][p].owner = h
   /\ tk[h][p] = "idle" /\ p \notin imported[h] /\ p \notin pend[h]
   (* The take's preflight first, so a start it would at once abandon is   *)
-  (* not begun (review 25, AA7): every drive of its newest list, and more *)
+  (* not begun (review 25, AA7): enough drives of its newest list, and    *)
+(* more                                                                    *)
   (* than half the shelf.                                                  *)
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p) /\ MajReach(h)
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p)) /\ PubReach(h)
   /\ tk' = [tk EXCEPT ![h][p] = IF OwnPreempts THEN "claimed" ELSE "own"]
   /\ tkWait' = [tkWait EXCEPT ![h][p] = FALSE]
   /\ wsince' = [wsince EXCEPT ![h][p] = 0] /\ ep' = [ep EXCEPT ![h] = @ \ {p}]   \* a new attempt earns afresh (review 8, O8)
@@ -1308,19 +1304,19 @@ ServeOwn(h, p) ==
 (* preflight, over a network. The giver obeys the merge (18.3: its record *)
 (* names the peer, so KeyGone drops the address and Export exports). On   *)
 (* the giver's answer that it holds none of the pool (OwnOK stands for   *)
-(* its journaled answer to the request, 15.2), carrying its final list,  *)
+(* its answer to the request, 15.2), carrying its final list,            *)
 (* the receiver takes it with no waits and no further answers            *)
 (* (TakeMoved). No release,                                               *)
 (* no giver's bar: the giver's merged record naming the receiver is its   *)
 (* only binding.                                                            *)
 MoveClaim(h, p) ==
-  /\ net /\ Agent(h) /\ Agent(Peer(h)) /\ BootOK(h) /\ BootOK(Peer(h))
+  /\ net /\ Agent(h) /\ Agent(Peer(h)) /\ BootOK(h)
   /\ rec[h][p] = rec[Peer(h)][p] /\ rec[h][p].owner = Peer(h) /\ rec[h][p].n < MaxGen
   /\ p \in addr[Peer(h)] /\ p \notin susp[Peer(h)] /\ tk[Peer(h)][p] = "idle"
   /\ tk[h][p] = "idle" /\ p \notin imported[h] \cup pend[h] /\ GuestFree(h, p)
-  (* The receiver's preflight (11.2 step 2c): every drive of the newest   *)
-  (* list it holds, and more than half the shelf.                          *)
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p) /\ MajReach(h)
+  (* The receiver's preflight (11.2 step 2c): enough drives of the newest  *)
+  (* list it holds, and half the shelf to publish its claim (PubReach).    *)
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p)) /\ PubReach(h)
   /\ rec' = [rec EXCEPT ![h][p] = [n |-> rec[h][p].n + 1, by |-> h,
                                    owner |-> h]]
   /\ expd' = [expd EXCEPT ![h] = @ \ {p}]
@@ -1328,10 +1324,10 @@ MoveClaim(h, p) ==
   /\ UNCHANGED <<up, hung, net, path, encl, regs, resv, kg, imported, pend, susp, addr, blk,
                  tkWait, wsince, ep, rb,
                  met, seenAgo, aliveAgo, unseen, guest, fcopy, faults, beat, scanned, quiet, shown, moved, covered, based, took, miss, rset, bbase, rw, pubs, bwd, rcv, ackw, pv, cut>>
-(* The claim rests on a fresh read of more than half the shelf (10.8;    *)
-(* review 33, AI4). The scenario's claim (Event) is made from the initial *)
+(* The claim rests on the receiver's preflight (11.2 step 2c) and its   *)
+(* reach to publish it (PubReach). The scenario's claim (Event) is made from the initial *)
 (* state, which stands for a steady cluster whose views are current.     *)
-Move(h, p) == ~Eager /\ MajFresh(h) /\ MoveClaim(h, p)
+Move(h, p) == ~Eager /\ MoveClaim(h, p)
 (* The giver has let go (merged, no copy, no job, no address, no attempt),*)
 (* as its fresh report says: from here the take needs no answer (S1 (c)). *)
 TakeMoved(h, p) ==
@@ -1342,8 +1338,7 @@ TakeMoved(h, p) ==
   (* is judged on that list, never on one held from before (12.1 step 3;  *)
   (* review 33, AI4).                                                       *)
   /\ rw[Peer(h)][p].v <= rw[h][p].v
-  /\ MajFresh(h)
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p) /\ MajReach(h)
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p)) /\ PubReach(h)
   /\ tk' = [tk EXCEPT ![h][p] = "claimed"]
   /\ tkWait' = [tkWait EXCEPT ![h][p] = FALSE]
   /\ wsince' = [wsince EXCEPT ![h][p] = 0] /\ ep' = [ep EXCEPT ![h] = @ \ {p}]
@@ -1351,19 +1346,17 @@ TakeMoved(h, p) ==
                  rec, blk, met, seenAgo, aliveAgo, unseen, guest, fcopy, faults, beat, scanned, quiet, shown, moved, covered, based, took, miss, rset, bbase, expd, rw, pubs, bwd, rcv, ackw, pv, cut>>
   /\ rb' = [rb EXCEPT ![h] = @ \ Mem(p)]
 
-(* A takeover by silence of a pool with a member outside Persist touches *)
-(* the drives only after the old head's deadline, on a fresh pass (11.2, *)
-(* 11.3): by then the old head has been restarted by its watchdog, so no *)
-(* stale copy remains to write when those drives forget their            *)
-(* reservations. Where every member keeps them, the preempt fences the   *)
-(* old copy for good.                                                     *)
-DriveWait(h, p) == ~NoDriveWait /\ \E d \in Mem(p) : d \notin Persist \/ (~MissingNoWait /\ ~ReachD(h, d))
+(* A takeover by silence touches the drives only after the old head's    *)
+(* deadline, on a fresh pass (11.2 step 2, 11.3): by then the old head    *)
+(* has been restarted by its watchdog, so no stale copy remains to write  *)
+(* when drives forget their reservations.                                 *)
+DriveWait(h, p) == ~NoDriveWait
 (* A planned move's take goes on without the waits until it finds a     *)
-(* member it preempted in this takeover held by another, or unreserved: *)
-(* the shortcut is then spent for the rest of the takeover, holding every *)
-(* member again included, and it goes on with the waits (12.1; argument *)
-(* W2; review 6, X1). It finds that out by its own reads: a scan, a read-back *)
-(* (ReadBack) or the preempt that takes the member again (Pre, ReTake).  *)
+(* member it preempted in this takeover held by another, or unreserved,  *)
+(* or stalls: before its import is queued the take then retires          *)
+(* (AbandonWhy); once queued it goes on with no wait (12.1; review 34,   *)
+(* AJ6). It finds a loss by its own reads: a scan, a read-back (ReadBack) *)
+(* or the preempt that takes the member again (Pre, ReTake).              *)
 NoWait(h, p) == ~tkWait[h][p]
 (* In contact over a network a head is alive by the network (10.5), so   *)
 (* the landings are not needed (review 7, N7).                            *)
@@ -1374,22 +1367,19 @@ RegG(h, p, d) ==
   /\ Agent(h) /\ BootOK(h) /\ ReachD(h, d) /\ tk[h][p] \in {"claimed", "own"} /\ d \in Mem(p) /\ h \notin regs[d]
   /\ p \notin pend[h] /\ p \notin ended[h]
   (* Step 2a before any drive is touched, on every route (review 6, M10). *)
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p)
-  /\ \/ NoWait(h, p) \/ NoAddrWait \/ ~DriveWait(h, p)
-     \/ Expired(h, p) \/ (took[h] \cap Mem(p) # {} /\ ContactOK(h, p))   \* as in PreG
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p))
+  /\ \/ NoWait(h, p) \/ ~DriveWait(h, p)
+     \/ Expired(h, p) \/ took[h] \cap Mem(p) # {}   \* as in PreG
   /\ rec[h][p].owner = h
   (* An own start registers on and preempts a key the peer left, on its  *)
   (* fresh report that it holds no copy or job (9.5, 15.2; found by the   *)
   (* settle runs, 2026-12-18: the peer, letting go instead, could not     *)
   (* reach the drive, and the pool stayed down with both heads in contact). *)
   /\ tk[h][p] = "own" => OwnOK(h, p)
-  (* The generation floor before a key goes on, as in PreG (review 25,   *)
-  (* AA5): a claimed take does not register beside a peer key at its own *)
-  (* generation or above.                                                  *)
-  /\ (tk[h][p] = "claimed" /\ resv[d] = Peer(h)) => kg[d] < rec[h][p].n
   (* Feasibility before any key goes on, not only at the first preempt:   *)
   (* a registration is itself a writable key (review 7, N7).              *)
-  /\ (took[h] \cap Mem(p) = {} \/ tk[h][p] = "own") => Feasible(h, p) /\ MajFresh(h)   \* own: every gain (review 29, AE9)
+  /\ (took[h] \cap Mem(p) = {} \/ tk[h][p] = "own") => Feasible(h, p)   \* own: every gain (review 29, AE9)
+  /\ (tk[h][p] = "claimed" /\ p \in bySil[h] /\ took[h] \cap Mem(p) = {}) => MajFresh(h)   \* the second sweep: a take by silence only (design pass 3)
   /\ ~AbandonWhy(h, p)   \* nothing more once retirement is due (review 30, AF9)
 Reg(h, p, d) ==
   /\ RegG(h, p, d)
@@ -1405,30 +1395,22 @@ PreG(h, p, d) ==
   /\ Agent(h) /\ BootOK(h) /\ ReachD(h, d) /\ tk[h][p] \in {"claimed", "own"} /\ d \in Mem(p) /\ h \in regs[d]
   /\ p \notin pend[h] /\ p \notin ended[h]
   /\ rec[h][p].owner = h
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p)
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p))
   /\ tk[h][p] = "own" => OwnOK(h, p)   \* as in RegG (9.5)
-  (* 11.2 (review 23, I4): a claimed take never preempts a key of the     *)
-  (* peer's at its own generation or above: its record lags. An own start *)
-  (* rests on the peer's fresh answer instead (9.5; review 24, Z1).       *)
-  /\ (tk[h][p] = "claimed" /\ resv[d] = Peer(h)) => kg[d] < rec[h][p].n
-  (* A take that rests on silence is still valid at its first preempt (11.2; *)
-  (* argument W5); a spent shortcut goes on with the waits (W2).           *)
   (* The first preempt is this takeover's own, whatever it held before   *)
   (* (a reservation kept across a restart is not one; review 6, X3).      *)
   (* The first preempt only where h could then be alive on the pool: a   *)
   (* reachable set drive of every report the peer may hold (10.7; review  *)
   (* 6, M1, M7): otherwise it reports and waits,                          *)
   (* and costs its other pools nothing.                                    *)
-  /\ (took[h] \cap Mem(p) = {} \/ tk[h][p] = "own") => Feasible(h, p) /\ MajFresh(h)   \* own: every gain (review 29, AE9)
+  /\ (took[h] \cap Mem(p) = {} \/ tk[h][p] = "own") => Feasible(h, p)   \* own: every gain (review 29, AE9)
+  /\ (tk[h][p] = "claimed" /\ p \in bySil[h] /\ took[h] \cap Mem(p) = {}) => MajFresh(h)   \* the second sweep: a take by silence only (design pass 3)
   /\ ~AbandonWhy(h, p)   \* nothing more once retirement is due (review 30, AF9)
+  (* Step 2's wait, met by the deadline once, before the first drive      *)
+  (* change: after the first preempt the old head has been reset, so      *)
+  (* nothing is waited for again (review 34, AJ5).                        *)
   /\ (tk[h][p] = "claimed" /\ (tkWait[h][p] \/ Spent(h, d))) =>
-        /\ took[h] \cap Mem(p) = {} => (seenAgo[h][p] >= H /\ Fresh(h, p))
-        (* Step 2's wait is met by the peer's fresh report too, once the   *)
-        (* first preempt is made (11.2 step 7: "the wait of this step and  *)
-        (* of steps 2 and 6"; found by the settle runs, 2026-12-17: a peer *)
-        (* back and talking otherwise left the take half done for ever).  *)
-        /\ NoAddrWait \/ ~DriveWait(h, p) \/ Expired(h, p)
-           \/ (took[h] \cap Mem(p) # {} /\ ContactOK(h, p))
+        ~DriveWait(h, p) \/ Expired(h, p) \/ took[h] \cap Mem(p) # {}
 Pre(h, p, d) ==
   /\ PreG(h, p, d)
   /\ tkWait' = IF tk[h][p] = "claimed" /\ Spent(h, d) THEN [tkWait EXCEPT ![h][p] = TRUE] ELSE tkWait
@@ -1460,19 +1442,16 @@ ImportG(h, p) ==
   /\ Alive(h) \/ NoLiveness
   /\ tk[h][p] = "own" => OwnOK(h, p)
   /\ NoReadBack \/ ReadAll(h, p)
-  (* Newest data: h reaches every drive of the list it holds, and of the  *)
-  (* lists its peer may hold (11.2, step 2a; the user's decision of       *)
-  (* 2026-12-11; review 5, L1). A pool with no list is unknown, never     *)
-  (* empty (L7).                                                           *)
-  /\ rw[h][p].w # {} /\ Req(h, p) \subseteq Reached(h, p)
+  (* Newest data: h reaches enough drives of the list it holds (11.2,     *)
+  (* step 2a; the user's decisions of 2026-12-11 and 24; review 5, L1).    *)
+  (* A pool with no list is unknown, never empty (L7).                     *)
+  /\ rw[h][p].w # {} /\ Enough(h, p, Reached(h, p))
   (* Two visible periods writing for this pool (review 6, M1).            *)
   /\ NoQuiet \/ wsince[h][p] >= 2
-  (* A take that rests on silence waits for the old head's deadline      *)
-  (* before the import wherever a wait is owed now: a member lost after   *)
-  (* its first preempt owes it as one missing from the start does (11.2,  *)
-  (* step 6; review of 2026-12-09, G1).                                   *)
-  /\ (tk[h][p] = "claimed" /\ tkWait[h][p] /\ ~LateMissNoWait) =>
-        NoAddrWait \/ ~DriveWait(h, p) \/ Waited(h, p)
+  (* Step 2's wait comes before the import too, for a take with nothing  *)
+  (* to register or preempt (11.2 step 2).                                *)
+  /\ (tk[h][p] = "claimed" /\ tkWait[h][p] /\ took[h] \cap Mem(p) = {}) =>
+        ~DriveWait(h, p) \/ Expired(h, p)
 Import(h, p) ==
   /\ ImportG(h, p)
   /\ pend' = [pend EXCEPT ![h] = @ \cup {p}] /\ rb' = [rb EXCEPT ![h] = @ \ Mem(p)]
@@ -1482,10 +1461,10 @@ Import(h, p) ==
 (* The job runs, agent or not; it opens the pool if a member takes this   *)
 (* head's writes. If the takeover was abandoned meanwhile, the pool is    *)
 (* imported all the same, and exported later.                             *)
-(* The job opens the pool only with every drive of the list writable:   *)
+(* The job opens the pool only with enough drives of the list writable: *)
 (* it checks the devices it is given before ZFS writes (11.2, step 2a;    *)
 (* review of 2026-12-11, K4). Otherwise it fails.                         *)
-JobW(h, p) == rw[h][p].w # {} /\ Req(h, p) \subseteq {d \in Mem(p) : CanWrite(h, d)}
+JobW(h, p) == rw[h][p].w # {} /\ Enough(h, p, {d \in Mem(p) : CanWrite(h, d)})
 ImportDoneG(h, p) ==
   /\ up[h] /\ p \in pend[h]
   /\ JobW(h, p)
@@ -1527,12 +1506,12 @@ RaiseG(h, p) ==
   /\ Agent(h) /\ (Alive(h) \/ NoLiveness)
   /\ tk[h][p] \in {"imported", "ownImported"} /\ rec[h][p].owner = h /\ p \notin susp[h]
   /\ tk[h][p] = "ownImported" => OwnOK(h, p)
-  (* Review 17, C10: the confirmation is journaled before it is broadcast *)
-  (* (11.2 step 2a), so a head whose boot disk broke after queuing holds  *)
-  (* its unconfirmed copy, reported, until the disk works (18.6).         *)
+  (* Review 17, C10: the confirmation is journaled (11.2 step 2a), so a   *)
+  (* head whose boot disk broke after queuing holds its unconfirmed copy, *)
+  (* reported, until the disk works (18.6). Step 2's wait covers the      *)
+  (* address: no second wait (step 7, design pass 4).                     *)
   /\ BootOK(h)
   /\ ~Disp(h, p)
-  /\ NoWait(h, p) \/ NoAddrWait \/ Waited(h, p)
   /\ GuestFree(h, p)              \* no gain of p while a guest key may be out on p (13.2; L12)
   /\ NoReadBack \/ ReadServe(h, p)   \* the fence read back before the address (argument W3)
 Raise(h, p) ==
@@ -1774,14 +1753,10 @@ Unhang(h) ==
 (* pool served under its own record, its address up, nothing in flight;   *)
 (* review 31, AG5), it runs the ordinary loop: its memory of the peer's  *)
 (* blocks and counts and its round flags start afresh; records and lists  *)
-(* come from its boot disk. Over a steady hold it first   *)
-(* publishes its floor list for every pool it holds (18.6; review 31,    *)
-(* AG1): the drives its live copy writes, as a new report, broadcast on  *)
-(* half the drives; then it pets once alive by a sign of its own (fresh). *)
-(* Unable to publish, or anything else held, it steps aside: no step here *)
-(* and the old countdown (WatchdogReset) resets the host. Unhang is the   *)
-(* same process waking. The model takes the publication as part of this  *)
-(* step: a replacement that publishes a little later is the same.         *)
+(* come from its boot disk. Over a steady hold it pets once alive by a   *)
+(* sign of its own (fresh). Anything else held, it steps aside: no step   *)
+(* here, and the old countdown (WatchdogReset) resets the host. Unhang is *)
+(* the same process waking.                                               *)
 SteadyHold(h) ==
   /\ imported[h] # {} /\ addr[h] = imported[h]
   /\ pend[h] = {} /\ susp[h] = {} /\ fcopy[h] = {}
@@ -1796,13 +1771,10 @@ OpenClaim(h) == \E p \in Pools : rec[h][p].owner = h /\ rec[h][p].by = h /\ rec[
 NothingHeld(h) ==
   /\ imported[h] = {} /\ pend[h] = {} /\ addr[h] = {} /\ fcopy[h] = {}
   /\ disp[h] = {} /\ took[h] = {} /\ \A p \in Pools : tk[h][p] = "idle"
-FloorRep(h, p) == [v |-> pv[p] + 1, w |-> NW(h, p), a |-> h]
-FloorOK(h) == ~Broadcast \/ 2 * Cardinality(Landed(h)) >= Cardinality(Drives)
 AgentRestart(h) ==
   /\ up[h] /\ hung[h] /\ BootOK(h) /\ Early
   /\ ~OpenClaim(h)
-  /\ \/ SteadyHold(h) /\ FloorOK(h)
-     \/ NothingHeld(h)
+  /\ SteadyHold(h) \/ NothingHeld(h)
   /\ hung' = [hung EXCEPT ![h] = FALSE]
   /\ fresh' = [fresh EXCEPT ![h] = SteadyHold(h)] /\ doom' = [doom EXCEPT ![h] = FALSE]
   /\ kept' = [kept EXCEPT ![h] = IF SteadyHold(h) THEN 1 ELSE 0]
@@ -1818,20 +1790,10 @@ AgentRestart(h) ==
   /\ beat' = [beat EXCEPT ![h] = FALSE] /\ scanned' = [scanned EXCEPT ![h] = FALSE]
   /\ wsince' = [wsince EXCEPT ![h] = [p \in Pools |-> 0]] /\ ep' = [ep EXCEPT ![h] = {}]
   /\ rb' = [rb EXCEPT ![h] = {}]
-  (* The floor list (18.6, AG1): a new report per held pool, written with *)
-  (* the block on the drives this head lands on (half the drives or more);*)
-  (* the peer's strict-majority sweep meets it, so older lists, recorded  *)
-  (* or not, bind this head no more.                                      *)
-  /\ rw' = [rw EXCEPT ![h] = [p \in Pools |-> IF p \in imported[h] THEN FloorRep(h, p) ELSE @[p]]]
-  /\ pubs' = [pubs EXCEPT ![h] = [p \in Pools |-> IF p \in imported[h] THEN {FloorRep(h, p)} ELSE @[p]]]
-  /\ pv' = [p \in Pools |-> IF p \in imported[h] THEN pv[p] + 1 ELSE pv[p]]
-  /\ bwd' = [bwd EXCEPT ![h] = [d \in Drives |->
-               IF d \in Landed(h)
-               THEN [p \in Pools |-> IF p \in imported[h] THEN FloorRep(h, p) ELSE @[d][p]]
-               ELSE @[d]]]
+  (* Its lists are kept (design pass 3: no floor list of its own).        *)
   /\ UNCHANGED <<up, net, path, encl, regs, resv, kg, imported, pend, susp, addr, rec, blk,
                  tk, tkWait, aliveAgo, guest, fcopy, faults, took, miss,
-                 rcv, ackw, cut, bootBad>>
+                 rcv, ackw, cut, bootBad, rw, pubs, pv, bwd>>
 NetCut == net /\ FaultOf("net") /\ net' = FALSE /\ faults' = faults + 1
   /\ UNCHANGED <<up, hung, path, encl, regs, resv, kg, imported, pend, susp, addr, rec, blk,
                  tk, tkWait, met, seenAgo, aliveAgo, unseen, guest, fcopy, beat, scanned, quiet, shown, moved, covered, based, took, rb, miss, rset, bbase, expd, rw, pubs, bwd, rcv, ackw, pv, wsince, cut, ep>>
@@ -1879,15 +1841,15 @@ PathHeal(h, d) ==
   /\ UNCHANGED <<up, hung, net, encl, regs, resv, kg, imported, pend, susp, addr, rec, blk,
                  tk, tkWait, met, seenAgo, aliveAgo, unseen, guest, fcopy, faults, beat, scanned, quiet, shown, moved, covered, based, took, rb, miss, rset, bbase, expd, rw, pubs, bwd, rcv, ackw, pv, wsince, cut, ep>>
 (* The enclosure loses power: every drive keeps its reservation (a short *)
-(* outage), or the drives outside Persist lose theirs. Not while a copy  *)
+(* outage), or every drive loses it. Not while a copy                    *)
 (* TrueNAS imported by itself is still there (section 20, exclusions).   *)
 EnclOff(keep) ==
   /\ encl /\ FaultOf("encl") /\ faults' = faults + 1
   /\ encl' = FALSE
-  /\ IF keep \/ Drives \subseteq Persist THEN UNCHANGED <<regs, resv, kg, guest>>
+  /\ IF keep THEN UNCHANGED <<regs, resv, kg, guest>>
      ELSE /\ \A h \in Heads : fcopy[h] = {}
-          /\ regs' = [d \in Drives |-> IF d \in Persist THEN regs[d] ELSE {}]
-          /\ resv' = [d \in Drives |-> IF d \in Persist THEN resv[d] ELSE None]
+          /\ regs' = [d \in Drives |-> {}]
+          /\ resv' = [d \in Drives |-> None]
           /\ UNCHANGED <<guest, kg>>
   /\ UNCHANGED <<up, hung, net, path, imported, pend, susp, addr, rec, blk, tk, tkWait,
                  met, seenAgo, aliveAgo, unseen, fcopy, beat, scanned, quiet, shown, moved, covered, based, took, rb, miss, rset, bbase, expd, rw, pubs, bwd, rcv, ackw, pv, wsince, cut, ep>>
@@ -1985,33 +1947,18 @@ LostNext ==
 (* It registers, preempts and imports no more; only abandoning ends it,  *)
 (* and a later takeover needs a new claim (review 7, Y1). A restart       *)
 (* forgets it.                                                            *)
-(* A takeover that has preempted a member is over, too, when a period    *)
-(* ends with its head not alive (10.5): a head silent that long may have *)
-(* been taken over meanwhile by its peer, whose silence count is longer  *)
-(* (*L* below *H*), and its old steps would undo that takeover's fence    *)
-(* (found by MC_shared_persist, 2026-12-08). Mutant LapseGoesOn: it      *)
-(* goes on.                                                               *)
-EndNext(tick) ==
+EndNext ==
   ended' = [h \in Heads |->
              {p \in Pools : up'[h] /\ tk[h][p] = "claimed" /\ tk'[h][p] = "claimed"
                            /\ (p \in ended[h]
                                \/ (p \in bySil[h] /\ took[h] \cap Mem(p) = {}   \* review 30, AF10
                                    /\ seenAgo'[h][p] < seenAgo[h][p])
-                               \/ (tick /\ ~LapseGoesOn /\ took[h] \cap Mem(p) # {}
-                                   /\ aliveAgo'[h] >= L)   \* on the tick reaching L (review 26, AB9)
-                               (* A peer key at its generation or above,  *)
-                               (* read before the open, is kept (review   *)
-                               (* 26, AB8): losing the drive again erases *)
-                               (* nothing.                                 *)
-                               \/ (p \notin imported[h] \cup pend[h]
-                                   /\ \E d \in Mem(p) : ReachD(h, d) /\ resv[d] = Peer(h)
-                                                        /\ kg[d] >= rec[h][p].n)
                                (* Review 12, Y6: a failed pass seen before   *)
                                (* the open ends the attempt for good; a later *)
                                (* tick that clears scanned does not undo it. *)
                                (* Review 13, T12: only what a scan observed   *)
                                (* is latched; an unobserved path loss is not. *)
-                               \/ (tkWait[h][p] /\ scanned[h] /\ p \notin covered[h]))}]
+                               \/ (tkWait[h][p] /\ p \in bySil[h] /\ scanned[h] /\ p \notin covered[h]))}]
 (* Scenario runs (the user's decision, 2026-12-15): the run starts from   *)
 (* the healthy state and its first step is the scenario's event, made by *)
 (* the model's own fault action on A (or the network, a drive, the       *)
@@ -2054,16 +2001,16 @@ Next ==
                 /\ ~ENABLED NetNews
           /\ Tick /\ (MaxTicks = 0 \/ tcount < MaxTicks)
           /\ tcount' = IF MaxTicks = 0 THEN 0 ELSE tcount + 1
-          /\ LostNext /\ EndNext(TRUE) /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(TRUE) /\ UNCHANGED <<ev, calm>> /\ Stage2Next
-       \/ Act /\ LostNext /\ EndNext(FALSE) /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(FALSE) /\ UNCHANGED <<ev, tcount>> /\ Stage2Next
+          /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(TRUE) /\ UNCHANGED <<ev, calm>> /\ Stage2Next
+       \/ Act /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(FALSE) /\ UNCHANGED <<ev, tcount>> /\ Stage2Next
           /\ calm' = IF up' # up \/ hung' # hung \/ net' # net \/ path' # path \/ encl' # encl \/ bootBad' # bootBad
                      THEN tcount ELSE calm
        \/ \E h \in Heads : AgentRestart(h)
-          /\ LostNext /\ EndNext(FALSE) /\ DispNext /\ SilNext /\ UNCHANGED <<ev, tcount>> /\ Stage2Next
+          /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ UNCHANGED <<ev, tcount>> /\ Stage2Next
           /\ calm' = tcount
   ELSE /\ Event /\ ev' = TRUE /\ UNCHANGED <<tcount, stage2, calm>>
        /\ (Scenario = "boot" \/ UNCHANGED bootBad)
-       /\ LostNext /\ EndNext(FALSE) /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(FALSE)
+       /\ LostNext /\ EndNext /\ DispNext /\ SilNext /\ DoomNext /\ KeptNext(FALSE)
 
 (* Scenario witness, expected to fail (a state showing it): the live fault *)
 (* struck during the failover and B serves p1 anyway.                     *)
@@ -2087,7 +2034,8 @@ NoRestartAlone == \A h \in Heads : ~(kept[h] > L + W /\ ~fresh[h] /\ ~hung[h] /\
 (* exceptions are stated rules or this model's scope: no head runs an    *)
 (* agent; the shelf is off;                                               *)
 (* a head reaches no member (ZFS could not run the pool there); a head   *)
-(* does not reach every drive of the newest-data list it holds (38: held *)
+(* does not reach enough drives of the newest-data list it holds (38:    *)
+(* held                                                                    *)
 (* back for a person).                                                    *)
 Blocked(h) ==
   \/ ~Agent(h) \/ ~encl
@@ -2095,21 +2043,10 @@ Blocked(h) ==
   \/ Reached(h, "p1") = {} /\ (tk[h]["p1"] = "idle" \/ "p1" \in imported[h] \cup pend[h])
   \/ ~BootOK(h)                        (* 18.6: it gains nothing *)
      /\ (tk[h]["p1"] = "idle" \/ "p1" \in imported[h] \cup pend[h])
-  (* 18.6 (review 17, C4; kept by review 25, AA2): a peer whose boot disk *)
-  (* cannot be written cannot record the promise behind its word, so its  *)
-  (* pool waits, reported, until the disk works or a person acts.         *)
-  (* Every answer is journaled first (15.2), so an own start waits too    *)
-  (* (review 26, AB1).                                                     *)
-  \/ Agent(Peer(h)) /\ ~BootOK(Peer(h))
-     (* Only a step that needs its answer (review 27, AC4): not a move's   *)
-     (* take going on without waits, which needs no more. A take by silence    *)
-     (* past its first preempt, its peer alive, waits for the deadline or   *)
-     (* the answer (found by MC_set5_boot, 2026-12-21: the narrower excuse  *)
-     (* failed it).                                                          *)
+  (* 18.6 (the user, 2026-12-23): a pool whose owner's boot disk cannot   *)
+  (* be written, and which the owner does not serve, waits, reported.     *)
+  \/ Agent(Peer(h)) /\ ~BootOK(Peer(h)) /\ rec[h]["p1"].owner = Peer(h)
      /\ ~(tk[h]["p1"] \in {"claimed", "imported"} /\ ~tkWait[h]["p1"])
-     (* Not a take by silence its peer's sign should have ended: before  *)
-     (* its first displacement it retires, which needs no answer (review *)
-     (* 28, AD7).                                                         *)
      /\ ~(tk[h]["p1"] = "claimed" /\ tkWait[h]["p1"] /\ took[h] \cap Mem("p1") = {})
      (* Nor an attempt that must retire or dispose, which needs no answer *)
      (* (review 29, AE14).                                                 *)
@@ -2123,21 +2060,18 @@ Blocked(h) ==
      /\ seenAgo[h]["p1"] < H        \* and the giver has not read it silent
      /\ rec[h]["p1"].owner = Peer(h) /\ tk[h]["p1"] = "idle"
      /\ "p1" \notin imported[h] \cup pend[h]
-  \/ ~(Req(h, "p1") \subseteq Reached(h, "p1")) /\ "p1" \notin imported[h] \cup pend[h]   \* before the import (I13)
+  \/ ~Enough(h, "p1", Reached(h, "p1")) /\ "p1" \notin imported[h] \cup pend[h]   \* before the import (I13)
      /\ tk[h]["p1"] = "idle"   \* its attempt retired (review 26, AB7)
-  (* 10.8: a take reads more than half the shelf, dead drives counted; a  *)
-  (* head reaching no more takes nothing, reported, until a path returns  *)
+  (* 10.8: a head that cannot reach half the shelf, dead drives counted,  *)
+  (* cannot publish a claim and takes nothing, reported, until a path returns *)
   (* or a person changes the enclosure list (found by the settle runs,    *)
   (* 2026-12-18: of two drives, one died).                                 *)
-  \/ ~MajReach(h) /\ "p1" \notin imported[h] \cup pend[h]   \* before the import (review 23, I13)
+  \/ ~PubReach(h) /\ "p1" \notin imported[h] \cup pend[h]   \* before the import (review 23, I13)
+  (* With no peer answering, only the silence routes are left, and they  *)
+  (* read more than half the shelf (10.8; review 35, AK2: the connected  *)
+  (* routes need only half, PubReach).                                   *)
+  \/ ~MajReach(h) /\ ~(Agent(Peer(h)) /\ net) /\ "p1" \notin imported[h] \cup pend[h]
      /\ tk[h]["p1"] = "idle"   \* its attempt retired (review 26, AB7)
-  (* 11.2 step 7: a take by silence whose copy is open waits for the     *)
-  (* address deadline confirmed by a pass, which needs every drive of the  *)
-  (* list (10.4, 10.7). A list drive lost after the import leaves it       *)
-  (* imported without its address, reported, until the peer answers on a  *)
-  (* network or a person acts (found by MC_set5_die, 2026-12-21).          *)
-  \/ /\ tk[h]["p1"] = "imported" /\ tkWait[h]["p1"] /\ ~Covers(h, "p1")
-     /\ ~(net /\ Agent(Peer(h)))
   (* The model's own bound, not a rule (as MC_progress): h could go on   *)
   (* only by a new generation past MaxGen; a pool h serves under its own *)
   (* entry, or a take already claimed, is not excused (found by the       *)
@@ -2242,7 +2176,8 @@ MoveStillCoversFence ==
 (* copy, a queued job or the address, whatever the drives did meanwhile.  *)
 MoveCoversCopies ==
   \A h \in Heads, p \in Pools :
-    (tk[h][p] \in {"claimed", "imported"} /\ ~tkWait[h][p]
+    (tk[h][p] \in {"claimed", "imported"}
+     /\ (~tkWait[h][p] \/ (p \notin bySil[h] /\ p \in pend[h] \cup imported[h]))   \* a queued move stays covered after a stall (review 35, AK6)
      /\ (RaiseG(h, p) \/ ImportG(h, p) \/ \E d \in Mem(p) : RegG(h, p, d) \/ PreG(h, p, d)))
       => p \notin addr[Peer(h)] \cup imported[Peer(h)] \cup pend[Peer(h)]
 (* Witness (review 33, AI6), expected to fail: the giver lets go of p1 on  *)

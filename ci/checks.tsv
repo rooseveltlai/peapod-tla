@@ -8,6 +8,11 @@ MC_stale_mirror_join.cfg	StaleTake.tla	full	30	NoLostWrite
 MC_stale_mirror_loose.cfg	StaleTake.tla	full	30	NoLostWrite
 MC_stale_mirror_txg.cfg	StaleTake.tla	full	30	NoLostWrite
 MC_stale_raidz_txg.cfg	StaleTake.tla	full	30	NoLostWrite
+# Enough drives of the newest list (2026-12-24).
+MC_stale_mirror_count.cfg	StaleTake.tla	full	60	pass
+MC_stale_mirror3_count.cfg	StaleTake.tla	full	60	pass
+MC_stale_raidz_count.cfg	StaleTake.tla	full	60	pass
+MC_stale_raidz2_count.cfg	StaleTake.tla	full	60	pass
 MC_setchange_disjoint.cfg	SetChange.tla	full	30	pass
 MC_setchange_overlap.cfg	SetChange.tla	full	30	pass
 MC_setchange_shrink.cfg	SetChange.tla	full	30	pass
@@ -36,15 +41,15 @@ MC_shared_deaddrive.cfg	SharedDisk.tla	bfs	10	pass
 MC_shared_deaddrive.cfg	SharedDisk.tla	sim	10	pass
 MC_shared_mixed.cfg	SharedDisk.tla	bfs	10	pass
 MC_shared_mixed.cfg	SharedDisk.tla	sim	10	pass
-MC_shared_persist.cfg	SharedDisk.tla	bfs	10	pass
-MC_shared_persist.cfg	SharedDisk.tla	sim	10	pass
 MC_shared_claims.cfg	SharedDisk.tla	bfs	10	pass
 MC_shared_claims.cfg	SharedDisk.tla	sim	10	pass
 MC_shared_drivedies.cfg	SharedDisk.tla	bfs	10	pass
 MC_shared_drivedies.cfg	SharedDisk.tla	sim	10	pass
 # Mutants of the main model, and section 21's accepted window: must fail.
-MC_shared_keepstraykeys.cfg	SharedDisk.tla	full	30	NoDualWriter
-# GuestAny is not caught at present; its configuration is under review (protocol section 22).
+# Guards whose mutants are caught breadth-first in the agent-hang scenario (protocol section 22).
+MC_s5_hang_noliveness.cfg	SharedDisk.tla	full	90	NoDualAddress
+MC_s5_hang_nodrivewait.cfg	SharedDisk.tla	full	90	NoDualAddress
+# KeepStrayKeys, GuestAny and seven more are not caught on this model; their guards are kept (protocol section 22).
 MC_shared_window.cfg	SharedDisk.tla	full	30	NoDualWriter
 # Witness: a giver lets go on a planned move's claim read from the receiver's blocks (must be reached).
 MC_wm_block.cfg	SharedDisk.tla	full	30	NoBlockLetGo

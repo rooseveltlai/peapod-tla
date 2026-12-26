@@ -6,23 +6,27 @@
 (* Two heads, one pool on the drives E, no network. Each drive holds one   *)
 (* reservation key (holder and generation, or none after a reset) and one *)
 (* block per head. A block carries its author's current claim (the        *)
-(* generation and its attempt's state: open, confirmed or not opened) and  *)
+(* generation and its attempt's state: claimed, confirmed or not opened)  *)
+(* and                                                                     *)
 (* the newest completed-owner record the author knows.                     *)
 (*                                                                         *)
 (* A take: read a strict majority; claim the next generation and write it  *)
 (* drive by drive; once on half the drives, preempt drive by drive (a     *)
 (* peer key at or above the claim ends the attempt); import once every    *)
 (* drive holds the taker's key; write the confirmed outcome drive by      *)
-(* drive; once on half, the completed-owner record is the taker's, and    *)
-(* every later block of either head carries the newest record it read.    *)
+(* drive; the completed-owner record is the taker's from its           *)
+(* confirmation (journaled first, 10.8), written with the outcome and     *)
+(* carried in every later block of either head that read it.              *)
 (*                                                                         *)
 (* An ordinary take needs the peer silent (down or stalled): the server   *)
 (* heartbeat's absence and the pool rules are checked elsewhere           *)
 (* (ServerBeat, SharedDisk), so here it is an oracle. A take by resume    *)
 (* needs the peer present (up, not stalled) and the drives to name this   *)
 (* head: the newest completed-owner record read is its own, no newer      *)
-(* claim open or confirmed is read, and no peer key newer than the record *)
-(* is read (the head's own older openings it knows from its journal). The *)
+(* claim confirmed is read, no peer key at all is read on a member (9.5:   *)
+(* it has no authority to displace one with no network; review 35, AK8),  *)
+(* and its own newest record has been read back on half the drives       *)
+(* (a restart finishes that publication first; review 35, AK7). The      *)
 (* address of an ordinary take waits for the peer's to fall               *)
 (* (the deadline, abstracted); a resume does not wait.                     *)
 (*                                                                         *)
@@ -35,9 +39,10 @@
 (*                                                                         *)
 (* Mutants: ResumeOnClaim (resume by the newest claim read, completed or  *)
 (* not: the rule before V2); IgnoreKeys (no peer-key check at resume);    *)
-(* NoOpenHold (a newer open or confirmed claim does not hold a resume);   *)
-(* RecEarly (the record is set at the outcome's first write, not on half: *)
-(* B2); NoClaimBC (preempt before the claim is on half the drives);      *)
+(* NoOpenHold (a newer confirmed claim does not hold a resume); NoClaimBC *)
+(* (preempt before the claim is on half the drives). RecEarly is the rule *)
+(* since the opening record was deleted (2026-12-22) and the thirty-fourth*)
+(* review's AJ3 (one order: confirm, journal, then broadcast);           *)
 (* NoSecondSweep (no fresh majority read before the first preempt: 10.8, *)
 (* the fifteenth review's V1 and the sixteenth's B1).                     *)
 (*                                                                         *)
@@ -57,7 +62,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS E, MaxGen, MaxFaults,
-          ResumeOnClaim, IgnoreKeys, NoOpenHold, RecEarly, NoClaimBC, NoSecondSweep,
+          ResumeOnClaim, IgnoreKeys, NoOpenHold, NoClaimBC, NoSecondSweep,
           Rekey, RekeyFirst
 
 Heads == {"a", "b"}
@@ -78,8 +83,8 @@ VARIABLES
   ph,      \* "idle", "claim", "fence", "serve"
   kind,    \* "ord" or "res": how the current attempt began
   g,       \* the generation of the head's current or last claim
-  cop,     \* the state its block publishes: "none", "claim" (a bare claim, no opening;
-           \* review 17, C16), "open", "conf", "nop"
+  cop,     \* the state its block publishes: "none", "claim" (no opening record since
+           \* 2026-12-22), "conf", "nop"
   jrec,    \* the newest completed-owner record the head knows (journal)
   wrote,   \* drives the current broadcast (claim or outcome) reached
   snap,    \* [E -> block]: the peer's blocks when the current attempt began
@@ -90,9 +95,11 @@ VARIABLES
   bad,     \* ghost: a resume preempted the present, serving current owner
   pg,      \* during a key change: the previous generation (0 when none)
   rk,      \* the key change's step: "none", "claim", "key"
-  rkd      \* ghost: a key change completed
+  rkd,     \* ghost: a key change completed
+  pubf     \* ghost: at the attempt's first preempt, the peer's confirmation
+           \* was published on half the drives
 
-vars == <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+vars == <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 RK == <<pg, rk, rkd>>
 
 R0 == [g |-> 1, o |-> "a"]
@@ -114,6 +121,7 @@ Init ==
   /\ reach = [x \in Heads |-> E]
   /\ faults = 0 /\ og = 1 /\ tkn = [x \in Heads |-> FALSE] /\ bad = FALSE
   /\ pg = [x \in Heads |-> 0] /\ rk = [x \in Heads |-> "none"] /\ rkd = FALSE
+  /\ pubf = [x \in Heads |-> FALSE]
 
 Live(h) == up[h] /\ ~stall[h]
 MyBlk(h) == [c |-> g[h], op |-> cop[h], rec |-> jrec[h]]
@@ -127,7 +135,7 @@ Beat(h, d) ==
        /\ jrec' = [jrec EXCEPT ![h] = nr]
        /\ blk' = [blk EXCEPT ![d][h] = [c |-> g[h], op |-> cop[h], rec |-> nr]]
   /\ blk # blk' \/ jrec # jrec'
-  /\ UNCHANGED <<key, up, stall, ph, kind, g, cop, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, up, stall, ph, kind, g, cop, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 ReadRecs(h) == {jrec[h]} \cup {blk[d][x].rec : d \in reach[h], x \in Heads}
 Gens(h) == {g[h]} \cup {blk[d][x].c : d \in reach[h], x \in Heads}
@@ -137,10 +145,12 @@ Claims(h) == {[g |-> blk[d][x].c, o |-> x] : d \in reach[h], x \in Heads}
 Resumable(h) ==
   LET best == Newest(ReadRecs(h)) IN
   /\ IF ResumeOnClaim THEN Newest(Claims(h)).o = h ELSE best.o = h
-  /\ IgnoreKeys \/ \A d \in reach[h] : ~(key[d].h = Peer(h) /\ key[d].g > best.g)
+  /\ IgnoreKeys \/ \A d \in reach[h] : key[d].h # Peer(h)
   /\ NoOpenHold \/ ResumeOnClaim
      \/ \A d \in reach[h] : LET pb == blk[d][Peer(h)] IN
-          ~(pb.c > best.g /\ pb.op \in {"open", "conf"})
+          ~(pb.c > best.g /\ pb.op = "conf")
+  (* Its own record is published before it resumes by it (10.8, AK7).    *)
+  /\ best.o = h => Half({d \in E : blk[d][h].rec = best})
 
 (* Timing, stated as an assumption: a head starts in minutes (it reads   *)
 (* two rotations before it takes anything, 10.8), while a serving head   *)
@@ -159,19 +169,19 @@ Begin(h, k) ==
   /\ jrec' = [jrec EXCEPT ![h] = Newest(ReadRecs(h))]
   /\ snap' = [snap EXCEPT ![h] = [d \in E |-> blk[d][Peer(h)]]]
   /\ pg' = [pg EXCEPT ![h] = 0] /\ rk' = [rk EXCEPT ![h] = "none"]
-  /\ UNCHANGED <<key, blk, up, stall, susp, addr, reach, faults, og, tkn, bad, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, susp, addr, reach, faults, og, tkn, bad, rkd, pubf>>
 
 (* The claim, drive by drive.                                              *)
 WriteClaim(h, d) ==
   /\ Live(h) /\ ph[h] \in {"claim", "fence"} /\ d \in reach[h] \ wrote[h]
   /\ blk' = [blk EXCEPT ![d][h] = MyBlk(h)]
   /\ wrote' = [wrote EXCEPT ![h] = @ \cup {d}]
-  /\ UNCHANGED <<snap, key, up, stall, ph, kind, g, cop, jrec, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<snap, key, up, stall, ph, kind, g, cop, jrec, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 (* Ends an attempt that touched nothing it can import: "not opened".       *)
 GiveUp(h) ==
   /\ ph' = [ph EXCEPT ![h] = "idle"] /\ cop' = [cop EXCEPT ![h] = "nop"]
-  /\ UNCHANGED <<key, blk, up, stall, kind, g, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, kind, g, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 SweepFails(h) ==
   \/ \E e \in reach[h] : blk[e][Peer(h)].c >= g[h]
@@ -188,16 +198,22 @@ Preempt(h, d) ==
        THEN GiveUp(h)
        ELSE /\ key' = [key EXCEPT ![d] = [h |-> h, g |-> g[h]]]
             /\ ph' = [ph EXCEPT ![h] = "fence"]
-            (* The opening is recorded before the import is submitted; the  *)
-            (* model marks it at the first preempt, earlier, so it holds     *)
-            (* longer (review 17, C16: a bare claim is not an opening).     *)
-            /\ cop' = [cop EXCEPT ![h] = "open"]
             /\ tkn' = IF key[d].h = Peer(h) /\ ph[Peer(h)] = "serve"
                        THEN [tkn EXCEPT ![Peer(h)] = TRUE] ELSE tkn
+            (* Accepted (the user, 2026-12-24): a resume may fence a serving *)
+            (* owner whose confirmation was not yet on half the drives at    *)
+            (* the attempt's first preempt, the second sweep (with a shelf   *)
+            (* reset, its keys gone, it is suspended); never one whose        *)
+            (* confirmation was published by then.                            *)
+            /\ pubf' = IF ph[h] = "claim"
+                        THEN [pubf EXCEPT ![h] =
+                                Half({e \in E : blk[e][Peer(h)].c = g[Peer(h)]
+                                                 /\ blk[e][Peer(h)].op = "conf"})]
+                        ELSE pubf
             /\ bad' = (bad \/ (kind[h] = "res" /\ key[d].h = Peer(h)
                                /\ Live(Peer(h)) /\ ph[Peer(h)] = "serve"
-                               /\ g[Peer(h)] = og))
-            /\ UNCHANGED <<blk, up, stall, kind, g, jrec, wrote, snap, susp, addr, reach, faults, og, pg, rk, rkd>>
+                               /\ g[Peer(h)] = og /\ pubf'[h]))
+            /\ UNCHANGED <<blk, up, stall, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, pg, rk, rkd>>
 
 (* The evidence is checked once more before the import (10.8, 11.2 step   *)
 (* 2a): a peer claim at or above the attempt's read now ends it.          *)
@@ -207,39 +223,34 @@ Import(h) ==
   (* head's deadline (38, amended 2026-12-09), which this model has no   *)
   (* time for; SharedDisk checks it (review 17, C16).                    *)
   /\ \A d \in E : Mine(h, d)
-  (* The opening record is on every member it holds, so on half the      *)
-  (* enclosure too, before the import is asked for (11.2 step 2a, 10.8);  *)
-  (* written by Beat.                                                     *)
-  /\ \A d \in E : blk[d][h].c = g[h] /\ blk[d][h].op = "open"
   /\ \A d \in reach[h] : blk[d][Peer(h)].c < g[h]
   /\ ph' = [ph EXCEPT ![h] = "serve"] /\ cop' = [cop EXCEPT ![h] = "conf"]
   /\ wrote' = [wrote EXCEPT ![h] = {}] /\ susp' = [susp EXCEPT ![h] = FALSE]
-  /\ jrec' = IF RecEarly THEN [jrec EXCEPT ![h] = [g |-> g[h], o |-> h]] ELSE jrec
+  (* Confirmed and journaled: the record is its own (10.8; AJ3).         *)
+  /\ jrec' = [jrec EXCEPT ![h] = [g |-> g[h], o |-> h]]
   /\ og' = g[h] /\ tkn' = [tkn EXCEPT ![h] = FALSE]
-  /\ UNCHANGED <<snap, key, blk, up, stall, kind, g, reach, faults, addr, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<snap, key, blk, up, stall, kind, g, reach, faults, addr, bad, pg, rk, rkd, pubf>>
 
-(* The confirmed outcome, drive by drive; once on half, the record.        *)
+(* The confirmed outcome and the record, drive by drive, until read back *)
+(* on half (10.8); an ordinary broadcast (Beat) carries it too.           *)
 WriteOutcome(h, d) ==
   /\ Live(h) /\ ph[h] = "serve" /\ cop[h] = "conf" /\ d \in reach[h] \ wrote[h]
   /\ rk[h] = "none"
-  /\ jrec[h] # [g |-> g[h], o |-> h] \/ RecEarly
-  /\ LET w == wrote[h] \cup {d}
-         nr == IF Half(w) THEN [g |-> g[h], o |-> h] ELSE jrec[h] IN
-       /\ wrote' = [wrote EXCEPT ![h] = w]
-       /\ jrec' = [jrec EXCEPT ![h] = nr]
-       /\ blk' = [blk EXCEPT ![d][h] = [c |-> g[h], op |-> "conf", rec |-> nr]]
-  /\ UNCHANGED <<snap, key, up, stall, ph, kind, g, cop, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ ~Half(wrote[h])
+  /\ wrote' = [wrote EXCEPT ![h] = @ \cup {d}]
+  /\ blk' = [blk EXCEPT ![d][h] = [c |-> g[h], op |-> "conf", rec |-> jrec[h]]]
+  /\ UNCHANGED <<snap, key, up, stall, ph, kind, g, cop, jrec, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 (* The address follows a fresh read of the head's keys (9.1, 11.2 step 7). *)
 Raise(h) ==
   /\ Live(h) /\ ph[h] = "serve" /\ ~susp[h] /\ ~addr[h]
   /\ reach[h] # {} /\ \A d \in reach[h] : Mine(h, d)
-  (* Only after the confirmed outcome is on half the enclosure (11.2;     *)
-  (* review 17, C16).                                                    *)
-  /\ jrec[h] = [g |-> g[h], o |-> h]
+  (* After confirmation; no wait for the record's broadcast (10.8;       *)
+  (* review 35, AK7).                                                    *)
+  /\ cop[h] = "conf"
   /\ kind[h] = "res" \/ ~addr[Peer(h)]
   /\ addr' = [addr EXCEPT ![h] = TRUE]
-  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 (* 9.3: a serving head that reads a peer key at or above its own          *)
 (* generation on a drive it reaches stops; an older peer key it preempts  *)
@@ -249,7 +260,7 @@ KeyGone(h) ==
   /\ \E d \in reach[h] : key[d].h = Peer(h) /\ key[d].g >= g[h]
   /\ ph' = [ph EXCEPT ![h] = "idle"] /\ addr' = [addr EXCEPT ![h] = FALSE]
   /\ susp' = [susp EXCEPT ![h] = FALSE]
-  /\ UNCHANGED <<key, blk, up, stall, kind, g, cop, jrec, wrote, snap, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, kind, g, cop, jrec, wrote, snap, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 (* 8.6: after a reset the holder reasserts where the peer's block shows   *)
 (* no newer claim, and stops where it does; it clears once all are its own.*)
@@ -270,11 +281,11 @@ Reassert(h, d) ==
             /\ UNCHANGED key
        ELSE /\ key' = [key EXCEPT ![d] = [h |-> h, g |-> KG(h, d)]]
             /\ UNCHANGED <<ph, addr, susp, pg, rk, rkd>>
-  /\ UNCHANGED <<blk, up, stall, kind, g, cop, jrec, wrote, snap, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<blk, up, stall, kind, g, cop, jrec, wrote, snap, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 ClearPool(h) ==
   /\ Live(h) /\ ph[h] = "serve" /\ susp[h] /\ \A d \in E : Mine(h, d)
   /\ susp' = [susp EXCEPT ![h] = FALSE]
-  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 (* ---- A key change while holding (8.1, U4) ---- *)
 RekeyBegin(h) ==
@@ -286,7 +297,7 @@ RekeyBegin(h) ==
        /\ g' = [g EXCEPT ![h] = n] /\ og' = n
   /\ pg' = [pg EXCEPT ![h] = g[h]] /\ rk' = [rk EXCEPT ![h] = "claim"]
   /\ wrote' = [wrote EXCEPT ![h] = {}]
-  /\ UNCHANGED <<key, blk, up, stall, ph, kind, cop, jrec, snap, susp, addr, reach, faults, tkn, bad, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, ph, kind, cop, jrec, snap, susp, addr, reach, faults, tkn, bad, rkd, pubf>>
 (* The claim at the new generation, confirmed (the pool is imported);     *)
 (* on half the drives it is also the completed-owner record.             *)
 RekeyClaim(h, d) ==
@@ -296,7 +307,7 @@ RekeyClaim(h, d) ==
        /\ wrote' = [wrote EXCEPT ![h] = w]
        /\ jrec' = [jrec EXCEPT ![h] = nr]
        /\ blk' = [blk EXCEPT ![d][h] = [c |-> g[h], op |-> "conf", rec |-> nr]]
-  /\ UNCHANGED <<key, up, stall, ph, kind, g, cop, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, up, stall, ph, kind, g, cop, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 (* REGISTER AND IGNORE EXISTING KEY on one drive: needs its own key there *)
 (* (the reservation stays held: a lab check).                             *)
 RekeyKey(h, d) ==
@@ -305,11 +316,11 @@ RekeyKey(h, d) ==
   /\ RekeyFirst \/ (Half(wrote[h]) /\ reach[h] \subseteq wrote[h])
   /\ key' = [key EXCEPT ![d] = [h |-> h, g |-> g[h]]]
   /\ rk' = [rk EXCEPT ![h] = "key"]
-  /\ UNCHANGED <<blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rkd>>
+  /\ UNCHANGED <<blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rkd, pubf>>
 RekeyDone(h) ==
   /\ Live(h) /\ rk[h] = "key" /\ \A d \in E : key[d] = [h |-> h, g |-> g[h]]
   /\ rk' = [rk EXCEPT ![h] = "none"] /\ pg' = [pg EXCEPT ![h] = 0] /\ rkd' = TRUE
-  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad>>
+  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pubf>>
 
 Fault == faults < MaxFaults /\ faults' = faults + 1
 Down(h) ==
@@ -317,26 +328,26 @@ Down(h) ==
   /\ ph' = [ph EXCEPT ![h] = "idle"] /\ addr' = [addr EXCEPT ![h] = FALSE]
   /\ susp' = [susp EXCEPT ![h] = FALSE]
 Crash(h) == up[h] /\ Fault /\ Down(h)
-  /\ UNCHANGED <<key, blk, kind, g, cop, jrec, wrote, snap, reach, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, kind, g, cop, jrec, wrote, snap, reach, og, tkn, bad, pg, rk, rkd, pubf>>
 (* A restart: an attempt that never imported is known, from the journal,   *)
 (* never to have opened.                                                    *)
 Restart(h) == ~up[h] /\ up' = [up EXCEPT ![h] = TRUE]
-  /\ cop' = [cop EXCEPT ![h] = IF @ \in {"claim", "open"} THEN "nop" ELSE @]
-  /\ UNCHANGED <<key, blk, stall, ph, kind, g, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ cop' = [cop EXCEPT ![h] = IF @ = "claim" THEN "nop" ELSE @]
+  /\ UNCHANGED <<key, blk, stall, ph, kind, g, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 Stall(h) == Live(h) /\ Fault /\ stall' = [stall EXCEPT ![h] = TRUE]
-  /\ UNCHANGED <<key, blk, up, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, og, tkn, bad, pg, rk, rkd, pubf>>
 Recover(h) == up[h] /\ stall[h] /\ stall' = [stall EXCEPT ![h] = FALSE]
-  /\ UNCHANGED <<key, blk, up, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, ph, kind, g, cop, jrec, wrote, snap, susp, addr, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 Watchdog(h) == up[h] /\ stall[h] /\ Down(h)
-  /\ UNCHANGED <<key, blk, kind, g, cop, jrec, wrote, snap, reach, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, kind, g, cop, jrec, wrote, snap, reach, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 EnclReset == Fault
   /\ key' = [d \in E |-> [h |-> None, g |-> 0]]
   /\ susp' = [x \in Heads |-> ph[x] = "serve" \/ susp[x]]
-  /\ UNCHANGED <<blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, addr, reach, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, addr, reach, og, tkn, bad, pg, rk, rkd, pubf>>
 PathCut(h, d) == d \in reach[h] /\ Fault /\ reach' = [reach EXCEPT ![h] = @ \ {d}]
-  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, og, tkn, bad, pg, rk, rkd, pubf>>
 PathHeal(h, d) == d \notin reach[h] /\ reach' = [reach EXCEPT ![h] = @ \cup {d}]
-  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, faults, og, tkn, bad, pg, rk, rkd>>
+  /\ UNCHANGED <<key, blk, up, stall, ph, kind, g, cop, jrec, wrote, snap, susp, addr, faults, og, tkn, bad, pg, rk, rkd, pubf>>
 
 Next ==
   \/ \E h \in Heads :
@@ -353,8 +364,14 @@ Spec == Init /\ [][Next]_vars
 (* Two heads write the pool: each, serving and not suspended, holds a key. *)
 Writes(h) == up[h] /\ ph[h] = "serve" /\ ~susp[h] /\ \E d \in E : Mine(h, d)
 NoTwoWriters == ~(Writes("a") /\ Writes("b"))
+(* Two addresses only in the accepted case (2026-12-24): a resume whose   *)
+(* first preempt found the peer's confirmation unpublished, the peer      *)
+(* suspended since a shelf reset, writing nothing, until it stops.        *)
 NoTwoAddr == ~(addr["a"] /\ addr["b"])
-(* A resume never fences a present peer that is serving the pool.          *)
+             \/ \E h \in Heads : kind[h] = "res" /\ ~pubf[h]
+                                /\ susp[Peer(h)] /\ ph[Peer(h)] = "serve"
+(* A resume never fences a present peer serving the pool whose          *)
+(* confirmation was published by its first preempt (2026-12-24).       *)
 NoFenceLive == ~bad
 (* Witness, expected violated: a resume completed.                         *)
 NoResume == ~\E h \in Heads : kind[h] = "res" /\ ph[h] = "serve" /\ addr[h]
