@@ -12,8 +12,11 @@ public yet. Each model's comments name the protocol sections it checks.
 
 - `SharedDisk.tla`: the protocol. Its configurations `MC_shared_*.cfg`
   check that two servers never write one pool or publish one address;
-  configurations named after a switch (`MC_shared_keepstraykeys.cfg` and
-  the like) are mutants that drop one rule and must fail.
+  `MC_s*.cfg` start from one major failure (a crash, a hang, a network
+  cut, a lost path, a dead drive, the shelf's power, a planned move),
+  and `MC_set*.cfg` check that the pool comes back. Mutants drop one
+  rule; those listed in `ci/checks.tsv` must fail
+  (`MC_s5_hang_noliveness.cfg`, for example).
 - `MC_progress.tla`: whether a pool that ZFS could run is brought up.
 - `StaleTake.tla`: a takeover starts from the newest data.
 - `SetChange.tla`: the steps that change a pool's heartbeat drives.

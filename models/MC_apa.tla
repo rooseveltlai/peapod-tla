@@ -502,8 +502,8 @@ TimingActH ==
 
 TimingInitH == InitH /\ TimingInit
 TimingNextH ==
-  /\ \/ Tick /\ LostNext /\ EndNext(TRUE) /\ TimingTickNext
-     \/ TimingActH /\ LostNext /\ EndNext(FALSE)
+  /\ \/ Tick /\ LostNext /\ EndNext /\ TimingTickNext
+     \/ TimingActH /\ LostNext /\ EndNext
   /\ CgenNext /\ LastRelNext
 TimingSpecH == TimingInitH /\ [][TimingNextH]_<<vars, cgen, lastRel, timingPass>>
 

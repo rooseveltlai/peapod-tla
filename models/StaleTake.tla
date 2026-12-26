@@ -23,6 +23,17 @@
 (* proposed in todo.md (A's newest data is no older than B's last report, *)
 (* and A reaches a member the report did not call lost).                   *)
 (*                                                                         *)
+(* Prompt (2026-12-24, the user's question whether "enough drives of the *)
+(* list" could replace "every drive"): every write's report, naming the   *)
+(* members it lands on, reaches A with the write; TRUE is that            *)
+(* assumption, under which the "loose" rule (N - F members of the report  *)
+(* reached) is checked; FALSE is the protocol's report, made after the   *)
+(* fact. A report between writes names the members holding the newest   *)
+(* write either way.                                                       *)
+(* Adopted as "enough" (2026-12-24), its losses accepted as on one      *)
+(* server; a member can also miss a write and stay online without ZFS    *)
+(* recording it, which this model does not represent.                    *)
+(*                                                                         *)
 (* JoinReported: a member that joins B's writes is in B's report before   *)
 (* B writes to it alone. TRUE is the protocol's assumption, B's report    *)
 (* coming within a second of a member rejoining; FALSE shows the residual *)
@@ -30,7 +41,7 @@
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Members, F, Rule, JoinReported, MaxVer, MaxFaults
+CONSTANTS Members, F, Rule, JoinReported, Prompt, MaxVer, MaxFaults
 
 ASSUME Rule \in {"strict", "loose", "txg"}
 
@@ -64,7 +75,10 @@ Write ==
   /\ Cardinality(wset) >= Need
   /\ top' = top + 1
   /\ ver' = [d \in Members |-> IF d \in wset THEN top + 1 ELSE ver[d]]
-  /\ UNCHANGED <<wset, bpath, apath, rep, repTop, bUp, took, got, faults>>
+  (* Prompt: the write's report, naming its members, lands with it.       *)
+  /\ IF Prompt THEN rep' = wset /\ repTop' = top + 1
+                ELSE UNCHANGED <<rep, repTop>>
+  /\ UNCHANGED <<wset, bpath, apath, bUp, took, got, faults>>
 
 (* B reports W, the members holding its newest write. Reporting only the  *)
 (* members it writes to fails: a pool that loses every member stops       *)
