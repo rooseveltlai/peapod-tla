@@ -17,8 +17,8 @@ log=$(mktemp) st=$(mktemp -d)
 trap 'rm -f "$log"' EXIT
 extra=()
 [ "$mode" = sim ] && extra=(-simulate -depth 200)
-# A scenario configuration stops at its round bound (MaxTicks), which is not a deadlock.
-case "$cfg" in MC_s[0-9]*) extra+=(-deadlock) ;; esac
+# A scenario configuration, and each targeted model, stops at its round or time bound, which is not a deadlock.
+case "$cfg" in MC_s[0-9]*|MC_oneway_*|MC_fresh_*) extra+=(-deadlock) ;; esac
 timeout "${min}m" java -XX:+UseParallelGC -Xmx"$heap" -cp "$jar" tlc2.TLC \
   -workers "$workers" -metadir "$st" -config "$cfg" ${extra[@]+"${extra[@]}"} "$module" > "$log" 2>&1
 rc=$?

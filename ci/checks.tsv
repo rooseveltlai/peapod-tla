@@ -53,3 +53,16 @@ MC_s5_hang_nodrivewait.cfg	SharedDisk.tla	full	90	NoDualAddress
 MC_shared_window.cfg	SharedDisk.tla	full	30	NoDualWriter
 # Witness: a giver lets go on a planned move's claim read from the receiver's blocks (must be reached).
 MC_wm_block.cfg	SharedDisk.tla	full	30	NoBlockLetGo
+# Targeted models (2026-12-26): one-way networks and slow messages; the fresh answer.
+MC_oneway_safe.cfg	OneWay.tla	full	10	pass
+MC_oneway_avail.cfg	OneWay.tla	full	10	pass
+MC_oneway_hear.cfg	OneWay.tla	full	10	NoDualAddress
+MC_oneway_short.cfg	OneWay.tla	full	10	NoDualAddress
+MC_fresh_base.cfg	FreshWord.tla	full	15	pass
+MC_fresh_late.cfg	FreshWord.tla	full	20	pass
+MC_fresh_drift.cfg	FreshWord.tla	full	15	pass
+MC_fresh_wit.cfg	FreshWord.tla	full	10	NoStep
+MC_fresh_winfromanswer.cfg	FreshWord.tla	full	15	ActsOnTruth
+MC_fresh_retrynewwindow.cfg	FreshWord.tla	full	10	ActsOnTruth
+MC_fresh_anyanswer.cfg	FreshWord.tla	full	10	ActsOnTruth
+MC_fresh_holdr.cfg	FreshWord.tla	full	10	ActsOnTruth
